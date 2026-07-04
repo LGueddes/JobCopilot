@@ -1,0 +1,59 @@
+@page "/log"
+@rendermode InteractiveServer
+@inject JobService Jobs
+
+<PageTitle>Candidaturas — JobCopilot</PageTitle>
+
+<h1 class="mb-3">Log de candidaturas</h1>
+
+@if (apps is null)
+{
+    <p>Carregando…</p>
+}
+else if (apps.Count == 0)
+{
+    <div class="alert alert-light border">
+        Nenhuma candidatura registrada ainda. Na aba <strong>Vagas</strong>, clique em
+        <em>"Registrei candidatura"</em> após se candidatar.
+    </div>
+}
+else
+{
+    <table class="table table-sm table-hover align-middle">
+        <thead>
+            <tr>
+                <th>Data/hora</th>
+                <th>Vaga</th>
+                <th>Empresa</th>
+                <th>Status</th>
+                <th>Link</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var a in apps)
+            {
+                <tr>
+                    <td class="text-nowrap small">@a.AppliedAt.ToString("dd/MM/yyyy HH:mm")</td>
+                    <td>@a.JobTitle</td>
+                    <td>@a.Company</td>
+                    <td><span class="badge bg-info text-dark">@a.Status</span></td>
+                    <td>
+                        @if (!string.IsNullOrEmpty(a.Url))
+                        {
+                            <a href="@a.Url" target="_blank" rel="noopener">abrir ↗</a>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private List<JobApplication>? apps;
+
+    protected override async Task OnInitializedAsync()
+    {
+        apps = await Jobs.GetApplicationsAsync();
+    }
+}

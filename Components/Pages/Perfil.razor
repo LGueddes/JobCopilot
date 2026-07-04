@@ -1,0 +1,130 @@
+@page "/perfil"
+@rendermode InteractiveServer
+@inject ProfileService Profiles
+
+<PageTitle>Meu Perfil — JobCopilot</PageTitle>
+
+<h1 class="mb-3">Meu Perfil</h1>
+
+<p class="text-muted">
+    Seu currículo alimenta a análise de fit (Fase 3) e a geração de currículos sob medida (Fase 4).
+</p>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <h5 class="card-title">Importar currículo (PDF)</h5>
+
+        <div class="mb-3">
+            <label class="form-label small">Importar de um caminho no disco:</label>
+            <div class="input-group" style="max-width: 720px;">
+                <input class="form-control" @bind="path" />
+                <button class="btn btn-outline-primary" @onclick="ImportarDoDisco" disabled="@busy">
+                    Importar do disco
+                </button>
+            </div>
+        </div>
+
+        <div class="mb-2">
+            <label class="form-label small">Ou enviar um arquivo:</label><br />
+            <InputFile OnChange="OnFile" accept=".pdf" />
+        </div>
+
+        @if (!string.IsNullOrEmpty(message))
+        {
+            <div class="alert @(erro ? "alert-danger" : "alert-success") py-2 mt-2 mb-0">@message</div>
+        }
+    </div>
+</div>
+
+@if (profile is not null)
+{
+    <div class="card mb-3">
+        <div class="card-body">
+            <h5 class="card-title">Dados extraídos</h5>
+            <p class="mb-1"><strong>Nome:</strong> @(string.IsNullOrWhiteSpace(profile.Name) ? "—" : profile.Name)</p>
+            <p class="mb-1"><strong>Atualizado:</strong> @profile.UpdatedAt.ToString("dd/MM/yyyy HH:mm")</p>
+            <p class="mb-1"><strong>Texto do CV:</strong> @profile.RawCvText.Length caracteres extraídos</p>
+
+            <label class="form-label mt-2"><strong>Skills detectadas</strong> (edite se quiser):</label>
+            <textarea class="form-control mb-2" rows="3" @bind="skills"></textarea>
+            <button class="btn btn-sm btn-primary" @onclick="SalvarSkills">Salvar skills</button>
+        </div>
+    </div>
+
+    <details>
+        <summary class="text-muted small">Ver texto bruto do CV</summary>
+        <pre class="small bg-light p-2 mt-2" style="white-space: pre-wrap;">@profile.RawCvText</pre>
+    </details>
+}
+else
+{
+    <div class="alert alert-light border">Nenhum currículo importado ainda.</div>
+}
+
+@code {
+    private CandidateProfile? profile;
+    private string path = "";
+    private string skills = "";
+    private bool busy;
+    private bool erro;
+    private string? message;
+
+    protected override async Task OnInitializedAsync() => await Carregar();
+
+    private async Task Carregar()
+    {
+        profile = await Profiles.GetAsync();
+        skills = profile?.Skills ?? "";
+    }
+
+    private async Task ImportarDoDisco()
+    {
+        busy = true; message = null; erro = false;
+        try
+        {
+            if (!File.Exists(path))
+            {
+                erro = true; message = "Arquivo não encontrado nesse caminho.";
+                return;
+            }
+            var text = ProfileService.ExtractPdfText(path);
+            await Profiles.SaveFromCvAsync(Path.GetFileNameWithoutExtension(path), text);
+            await Carregar();
+            message = "Currículo importado e skills detectadas!";
+        }
+        catch (Exception ex)
+        {
+            erro = true; message = $"Erro ao importar: {ex.Message}";
+        }
+        finally { busy = false; }
+    }
+
+    private async Task OnFile(InputFileChangeEventArgs e)
+    {
+        busy = true; message = null; erro = false;
+        try
+        {
+            await using var stream = e.File.OpenReadStream(15 * 1024 * 1024);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            ms.Position = 0;
+            var text = ProfileService.ExtractPdfText(ms);
+            await Profiles.SaveFromCvAsync(Path.GetFileNameWithoutExtension(e.File.Name), text);
+            await Carregar();
+            message = "Currículo enviado e skills detectadas!";
+        }
+        catch (Exception ex)
+        {
+            erro = true; message = $"Erro ao processar o PDF: {ex.Message}";
+        }
+        finally { busy = false; }
+    }
+
+    private async Task SalvarSkills()
+    {
+        await Profiles.UpdateSkillsAsync(skills);
+        await Carregar();
+        message = "Skills salvas!";
+        erro = false;
+    }
+}

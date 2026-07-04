@@ -1,0 +1,24 @@
+## .NET
+bin/
+obj/
+*.user
+
+## Banco de dados local / runtime
+jobcopilot.db
+jobcopilot.db-shm
+jobcopilot.db-wal
+
+## Logs e capturas de scraping (arquivos de debug locais)
+run.log
+run.err.log
+*.html
+
+## Arquivos gerados em runtime (currículos, etc.)
+wwwroot/curriculos/
+
+## IDE
+.idea/
+.vs/
+
+## Claude Code
+.claude/

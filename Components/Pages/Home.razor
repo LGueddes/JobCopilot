@@ -1,0 +1,195 @@
+@page "/"
+@rendermode InteractiveServer
+@inject JobService Jobs
+@inject ProfileService Profiles
+@inject FitService Fit
+
+<PageTitle>Vagas — JobCopilot</PageTitle>
+
+<h1 class="mb-3">Vagas remotas</h1>
+
+@if (profile is null)
+{
+    <div class="alert alert-warning">
+        Você ainda não importou seu currículo. Vá em <a href="perfil"><strong>Meu Perfil</strong></a>
+        para habilitar a análise de fit.
+    </div>
+}
+
+<div class="d-flex gap-2 mb-2 flex-wrap" style="max-width: 820px;">
+    <div class="input-group" style="max-width: 520px;">
+        <input class="form-control" placeholder="Palavras-chave (ex.: .NET, C#, junior)"
+               @bind="keywords" @bind:event="oninput" @onkeydown="OnKeyDown" />
+        <button class="btn btn-primary" @onclick="Buscar" disabled="@(loading || analyzingAll)">
+            @if (loading) { <span class="spinner-border spinner-border-sm me-1"></span> }
+            Buscar vagas
+        </button>
+    </div>
+    <button class="btn btn-outline-success" @onclick="AnalisarPendentes"
+            disabled="@(profile is null || analyzingAll || loading)">
+        @if (analyzingAll) { <span class="spinner-border spinner-border-sm me-1"></span> @($"Analisando {progAtual}/{progTotal}") }
+        else { <text>Analisar pendentes (IA)</text> }
+    </button>
+</div>
+
+<p class="text-muted small">
+    Fonte: Gupy (vagas remotas, Brasil, em português).
+    @if (!string.IsNullOrEmpty(message)) { <span class="text-success">@message</span> }
+</p>
+
+@if (jobs is null)
+{
+    <p>Carregando…</p>
+}
+else if (jobs.Count == 0)
+{
+    <div class="alert alert-light border">
+        Nenhuma vaga salva ainda. Digite uma palavra-chave e clique em <strong>Buscar vagas</strong>.
+    </div>
+}
+else
+{
+    <p class="text-muted small">@jobs.Count vaga(s) salva(s).</p>
+
+    @foreach (var job in jobs)
+    {
+        <div class="card mb-3 shadow-sm">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-start">
+                    <div>
+                        <h5 class="card-title mb-1">@job.Title</h5>
+                        <h6 class="card-subtitle text-muted mb-2">@job.Company · @job.Location</h6>
+                    </div>
+                    <div class="text-end">
+                        <span class="badge bg-secondary">@job.Source</span>
+                        @if (job.FitScore is int fit)
+                        {
+                            <div class="mt-1"><span class="badge @FitColor(fit)">Fit @fit%</span></div>
+                            @if (job.PassProbability is int prob)
+                            {
+                                <div class="mt-1"><span class="badge @FitColor(prob)">Passar ~@prob%</span></div>
+                            }
+                        }
+                        else
+                        {
+                            <div class="mt-1"><span class="badge bg-light text-muted">Análise pendente</span></div>
+                        }
+                    </div>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(job.FitJustification))
+                {
+                    <p class="small mb-1"><strong>Análise:</strong> @job.FitJustification</p>
+                }
+                @if (!string.IsNullOrWhiteSpace(job.FitGaps))
+                {
+                    <div class="mb-2">
+                        <span class="small text-muted">Lacunas:</span>
+                        @foreach (var gap in job.FitGaps.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            <span class="badge bg-warning text-dark me-1">@gap.Trim()</span>
+                        }
+                    </div>
+                }
+
+                <p class="card-text small text-muted">@job.ShortDescription</p>
+
+                <div class="d-flex gap-2 align-items-center flex-wrap">
+                    <a class="btn btn-sm btn-outline-primary" href="@job.Url" target="_blank" rel="noopener">Abrir vaga ↗</a>
+
+                    <button class="btn btn-sm btn-outline-success" @onclick="() => Analisar(job)"
+                            disabled="@(profile is null || IsBusy(job.Id) || analyzingAll)">
+                        @if (analyzing.Contains(job.Id)) { <span class="spinner-border spinner-border-sm"></span> }
+                        else { <text>@(job.ScoredAt is null ? "Analisar fit" : "Reanalisar")</text> }
+                    </button>
+
+                    <button class="btn btn-sm btn-success" @onclick="() => Registrar(job)">Registrei candidatura</button>
+                    <button class="btn btn-sm btn-outline-danger" @onclick="() => Remover(job)"
+                            title="Descartar esta vaga (não vai para Candidaturas)">Remover</button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private List<JobListing>? jobs;
+    private CandidateProfile? profile;
+    private string keywords = ".NET";
+    private bool loading;
+    private string? message;
+
+    private readonly HashSet<string> analyzing = new();
+    private bool analyzingAll;
+    private int progAtual, progTotal;
+
+    private bool IsBusy(string id) => analyzing.Contains(id);
+
+    protected override async Task OnInitializedAsync()
+    {
+        profile = await Profiles.GetAsync();
+        jobs = await Jobs.GetJobsAsync();
+    }
+
+    private async Task Buscar()
+    {
+        if (loading) return;
+        loading = true; message = null;
+        try
+        {
+            var novos = await Jobs.RefreshAsync(new JobSearchQuery(keywords));
+            jobs = await Jobs.GetJobsAsync();
+            message = $"{novos} vaga(s) nova(s) encontrada(s).";
+        }
+        finally { loading = false; }
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await Buscar();
+    }
+
+    private async Task Analisar(JobListing job)
+    {
+        if (profile is null) return;
+        analyzing.Add(job.Id);
+        try
+        {
+            await Fit.AnalyzeAsync(job.Id, profile);
+            jobs = await Jobs.GetJobsAsync();
+        }
+        finally { analyzing.Remove(job.Id); }
+    }
+
+    private async Task AnalisarPendentes()
+    {
+        if (profile is null) return;
+        analyzingAll = true; progAtual = 0; progTotal = 0; message = null;
+        try
+        {
+            await Fit.AnalyzePendingAsync(profile, (atual, total) =>
+            {
+                progAtual = atual; progTotal = total;
+                InvokeAsync(StateHasChanged);
+            });
+            jobs = await Jobs.GetJobsAsync();
+            message = "Análise concluída.";
+        }
+        finally { analyzingAll = false; }
+    }
+
+    private async Task Registrar(JobListing job)
+    {
+        await Jobs.RegisterApplicationAsync(job);
+        jobs?.Remove(job); // some da lista de Vagas; permanece em Candidaturas
+    }
+
+    private async Task Remover(JobListing job)
+    {
+        await Jobs.DismissAsync(job.Id);
+        jobs?.Remove(job); // descartada: some da lista e não volta nas buscas
+    }
+
+    private static string FitColor(int v) =>
+        v >= 70 ? "bg-success" : v >= 40 ? "bg-warning text-dark" : "bg-danger";
+}
